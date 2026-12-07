@@ -20,6 +20,7 @@ const CreateUserPage = React.lazy(() => import('./pages/CreateUserPage'));
 const StatsPage = React.lazy(() => import('./pages/StatsPage'));
 const PlansPage = React.lazy(() => import('./pages/PlansPage'));
 const AuditPage = React.lazy(() => import('./pages/AuditPage'));
+const EntryControlPage = React.lazy(() => import('./pages/EntryControlPage'));
 
 function DefaultLanding() {
   const { isAdmin, isProduction } = useAuth();
@@ -60,6 +61,7 @@ export default function App() {
                       <Route path="/stats" element={<StatsPage />} />
                       <Route path="/plans" element={<PlansPage />} />
                       <Route path="/audit" element={<AuditPage />} />
+                      <Route path="/controle-saisies" element={<EntryControlPage />} />
                     </Route>
                   </Route>
 
