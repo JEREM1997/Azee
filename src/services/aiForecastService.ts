@@ -1,6 +1,7 @@
 import { productionService } from './productionService';
 import { apiService } from './apiService';
 import { ANALYTICS_RULES } from '../analytics/businessRules';
+import { autopilotQuantity } from '../analytics/autopilot';
 
 export interface AIForecastResult {
   storeId: string;
@@ -63,7 +64,6 @@ export class AIForecastService {
   private readonly MAX_WASTE_RATIO = ANALYTICS_RULES.highWasteRate;
   // private readonly SAFETY_STOCK_MIN = 0.10;     // Align with BUFFER_MIN
   private readonly SAFETY_STOCK_MAX = 0.35; // Maximum 35% safety stock
-  private readonly MIN_DATA_POINTS = 1; // At least 1 same-weekday record required
 
   // Stability controls
   private readonly MAX_WEEKLY_INCREASE = ANALYTICS_RULES.maxIncrease;
@@ -173,7 +173,6 @@ export class AIForecastService {
 
     const targetDateObj = new Date(targetDate);
     const targetProductionDay = targetDateObj.getDay();
-    const targetSalesDay = this.getCorrespondingSalesDay(targetProductionDay);
     const horizonStartObj = new Date(targetDateObj);
     horizonStartObj.setDate(targetDateObj.getDate() - 35); // ~5 weeks
     const horizonStart = horizonStartObj.toISOString().slice(0, 10);
@@ -184,12 +183,10 @@ export class AIForecastService {
 
     // Fetch historical plans and keep only plans mapped to the same sales weekday
     const historicalPlans = await productionService.getProductionPlans(horizonStart, targetDate);
-    const weekdayFilteredPlans = historicalPlans.filter((plan: any) => {
-      if (!plan?.date || plan.date >= targetDate) return false;
-      const planProductionDay = new Date(plan.date).getDay();
-      const planSalesDay = this.getCorrespondingSalesDay(planProductionDay);
-      return planSalesDay === targetSalesDay;
-    });
+    // Every store is delivered the day after production, so the same production weekday
+    // means the same sales weekday (Saturday production → Sunday, with only the shops open on Sunday).
+    const weekdayFilteredPlans = historicalPlans.filter((plan: any) =>
+      !!plan?.date && plan.date < targetDate && new Date(plan.date).getDay() === targetProductionDay);
     console.log(`📊 Historical plans used: ${weekdayFilteredPlans.length} (window starts ${horizonStart})`);
 
     const results: AIForecastResult[] = [];
@@ -210,45 +207,15 @@ export class AIForecastService {
       // Get current plan data for this store (if exists)
       const currentStoreData = currentPlan?.stores?.find((s: any) => s.store_id === store.id);
 
+      // Closed that weekday: no delivery on it in the last weeks and nothing planned yet.
+      const deliveredThisWeekday = storeHistoricalData.some((d: any) =>
+        d.varieties.some((v: any) => v.planned > 0) || d.boxes.some((b: any) => b.planned > 0));
+      if (!deliveredThisWeekday && !currentStoreData) continue;
+
       const varietyPredictions: any[] = [];
       for (const varietyId of storeVarieties) {
         const variety = varieties.find(v => v.id === varietyId && v.isActive);
         if (!variety) continue;
-
-        let avgSales = 0;
-        let recentSales = 0;
-        let isStockout = false;
-        let hasHistoricalData = false;
-        let recentReceived = 0;
-
-        // Aggregate matching history across all retained weeks
-        if (storeHistoricalData.length > 0) {
-          const varietyHistory = storeHistoricalData
-            .map((dayData: any) => {
-              const vItem = dayData.varieties.find((v: any) => v.varietyId === varietyId);
-              if (!vItem || vItem.received == null || vItem.waste == null) return null;
-              return {
-                date: dayData.date,
-                received: vItem.received,
-                waste: vItem.waste,
-                sales: Math.max(0, vItem.received - vItem.waste)
-              };
-            })
-            .filter(Boolean) as Array<{ date: string; received: number; waste: number; sales: number }>;
-
-          if (varietyHistory.length >= this.MIN_DATA_POINTS) {
-            hasHistoricalData = true;
-           avgSales = varietyHistory.reduce((sum, row) => sum + row.sales, 0) / varietyHistory.length;
-
-            const recent = varietyHistory
-              .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
-            recentReceived = recent?.received ?? 0;
-            recentSales = recent?.sales ?? 0;
-
-            const stockoutRate = varietyHistory.filter((row) => row.received > 0 && row.waste === 0).length / varietyHistory.length;
-            isStockout = stockoutRate >= 0.5 || (recent?.received ?? 0) > 0 && (recent?.waste ?? 1) === 0;
-          }
-        }
 
         // Get current plan quantity for this variety (if exists)
         const currentQuantity = currentStoreData?.production_items?.find((item: any) => item.variety_id === varietyId)?.quantity || null;
@@ -257,25 +224,15 @@ export class AIForecastService {
         let baselineSales: number;
         let reasoning: string;
         
-        if (hasHistoricalData) {
-          // Use historical data as primary source
-          baselineSales = isStockout ? Math.max(avgSales, recentReceived) : avgSales;
-          
-          // Apply higher security multiplier for stockout scenarios (when waste = 0)
-          const securityMultiplier = isStockout ? 1.50 : 1.30; // 50% buffer for stockouts, 30% for normal sales
-          const recommended = this.applyVarietyPackingRules(baselineSales * securityMultiplier * externalFactor);
-
-          reasoning = isStockout
-           ? `Rupture fréquente détectée (récent: reçu=${recentReceived}, vendu=${recentSales}) sur plusieurs semaines → +50% sécurité`
-            : `Moyenne des semaines comparables: ${Math.round(avgSales)} → +30% sécurité`; 
-
+        const pilot = autopilotQuantity(this.historyFor(storeHistoricalData, 'varieties', (v: any) => v.varietyId === varietyId), 'variety', externalFactor);
+        if (pilot) {
           varietyPredictions.push({
             varietyId,
             varietyName: variety.name,
-            predictedSales: Math.round(baselineSales),
-            recommendedProduction: recommended,
+            predictedSales: pilot.predictedSales,
+            recommendedProduction: pilot.recommended,
             confidence: 0.30,
-            reasoning: this.appendExternalReasoning(reasoning, options.featuresByStoreId?.[store.id])
+            reasoning: this.appendExternalReasoning(pilot.reasoning, options.featuresByStoreId?.[store.id])
           });
         } else if (currentQuantity !== null && currentQuantity > 0) {
           // No historical data but current plan exists - use it as baseline with conservative approach
@@ -315,41 +272,6 @@ export class AIForecastService {
         const box = boxes.find(b => b.id === boxId && b.isActive);
         if (!box) continue;
 
-        let avgBoxSales = 0;
-        let recentBoxSales = 0;
-        let isBoxStockout = false;
-        let hasBoxHistoricalData = false;
-        let recentBoxReceived = 0;
-
-        // Aggregate matching history across all retained weeks
-        if (storeHistoricalData.length > 0) {
-          const boxHistory = storeHistoricalData
-            .map((dayData: any) => {
-              const bItem = dayData.boxes.find((b: any) => b.boxId === boxId || b.boxName === box.name);
-              if (!bItem || bItem.received == null || bItem.waste == null) return null;
-              return {
-                date: dayData.date,
-                received: bItem.received,
-                waste: bItem.waste,
-                sales: Math.max(0, bItem.received - bItem.waste)
-              };
-            })
-            .filter(Boolean) as Array<{ date: string; received: number; waste: number; sales: number }>;
-
-          if (boxHistory.length >= this.MIN_DATA_POINTS) {
-            hasBoxHistoricalData = true;
-            avgBoxSales = boxHistory.reduce((sum, row) => sum + row.sales, 0) / boxHistory.length;
-
-            const recent = boxHistory
-              .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
-            recentBoxReceived = recent?.received ?? 0;
-            recentBoxSales = recent?.sales ?? 0;
-
-            const stockoutRate = boxHistory.filter((row) => row.received > 0 && row.waste === 0).length / boxHistory.length;
-            isBoxStockout = stockoutRate >= 0.5 || (recent?.received ?? 0) > 0 && (recent?.waste ?? 1) === 0;
-          }
-        }
-
         // Get current plan quantity for this box (if exists)
         const currentBoxQuantity = currentStoreData?.box_productions?.find((bp: any) => bp.box_id === boxId)?.quantity || null;
 
@@ -357,25 +279,15 @@ export class AIForecastService {
         let baselineBoxSales: number;
         let boxReasoning: string;
         
-        if (hasBoxHistoricalData) {
-          // Use historical data as primary source
-         baselineBoxSales = isBoxStockout ? Math.max(avgBoxSales, recentBoxReceived) : avgBoxSales; 
-          
-          // Apply higher security multiplier for stockout scenarios (when waste = 0)
-          const securityMultiplier = isBoxStockout ? 1.50 : 1.30; // 50% buffer for stockouts, 30% for normal sales
-          const recommendedBoxes = this.applyBoxMinimumRules(baselineBoxSales * securityMultiplier * externalFactor);
-
-          boxReasoning = isBoxStockout
-           ? `Rupture fréquente détectée (récent: reçu=${recentBoxReceived}, vendu=${recentBoxSales}) sur plusieurs semaines → +50% sécurité`
-            : `Moyenne des semaines comparables: ${Math.round(avgBoxSales)} → +30% sécurité`; 
-
+        const boxPilot = autopilotQuantity(this.historyFor(storeHistoricalData, 'boxes', (b: any) => b.boxId === boxId || b.boxName === box.name), 'box', externalFactor);
+        if (boxPilot) {
           boxPredictions.push({
             boxId,
             boxName: box.name,
-            predictedSales: Math.round(baselineBoxSales),
-            recommendedProduction: recommendedBoxes,
+            predictedSales: boxPilot.predictedSales,
+            recommendedProduction: boxPilot.recommended,
             confidence: 0.30,
-            reasoning: this.appendExternalReasoning(boxReasoning, options.featuresByStoreId?.[store.id])
+            reasoning: this.appendExternalReasoning(boxPilot.reasoning, options.featuresByStoreId?.[store.id])
           });
         } else if (currentBoxQuantity !== null && currentBoxQuantity > 0) {
           // No historical data but current plan exists - use it as baseline with conservative approach
@@ -431,7 +343,7 @@ export class AIForecastService {
         totalPredictedSales,
         totalRecommendedProduction,
         estimatedWastePercent,
-        safetyStockPercent: 30 // Fixed 30% safety stock
+        safetyStockPercent: 20 // autopilot waste target
       });
     }
 
@@ -1116,6 +1028,15 @@ export class AIForecastService {
   private getDayName(dayOfWeek: number): string {
     const days = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
     return days[dayOfWeek];
+  }
+
+  /** Same-weekday history of one product for the autopilot, most recent first. */
+  private historyFor(storeHistoricalData: any[], kind: 'varieties' | 'boxes', match: (item: any) => boolean) {
+    return storeHistoricalData
+      .map((day: any) => ({ date: day.date, item: day[kind].find(match) }))
+      .filter((d: any) => d.item && d.item.received != null && d.item.waste != null)
+      .sort((a: any, b: any) => b.date.localeCompare(a.date))
+      .map((d: any) => ({ received: d.item.received, waste: d.item.waste }));
   }
 
   /**

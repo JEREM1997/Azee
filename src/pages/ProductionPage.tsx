@@ -681,7 +681,7 @@ const ProductionPage: React.FC = () => {
     alert(`🤖 Prévisions IA appliquées avec succès!\n\n` +
           `✅ ${totalStores} magasin${totalStores > 1 ? 's' : ''} configuré${totalStores > 1 ? 's' : ''}\n` +
           `📊 Production totale recommandée: ${totalProduction.toLocaleString()} doughnuts\n` +
-          `♻️ Déchets estimés: ${avgWaste.toFixed(1)}% (objectif: <30%)\n\n` +
+          `♻️ Déchets estimés: ${avgWaste.toFixed(1)}% (objectif: 20%)\n\n` +
           `Les quantités ont été automatiquement remplies. Vous pouvez les ajuster manuellement si nécessaire.`);
   };
 
@@ -1243,7 +1243,7 @@ const ProductionPage: React.FC = () => {
                     <p className="text-2xl font-bold text-yellow-600 mt-2">
                       {(aiForecasts.reduce((sum, f) => sum + f.estimatedWastePercent, 0) / aiForecasts.length).toFixed(1)}%
                     </p>
-                    <p className="text-sm text-yellow-700">moyenne (objectif: &lt;30%)</p>
+                    <p className="text-sm text-yellow-700">moyenne (objectif: 20 %)</p>
                   </div>
                 </div>
               )}
@@ -1363,7 +1363,7 @@ const ProductionPage: React.FC = () => {
                   <p className="font-medium">🎯 Objectifs de l'IA:</p>
                   <ul className="list-disc list-inside mt-1 space-y-1">
                     <li>Éviter les ruptures de stock en fin de journée</li>
-                    <li>Maintenir les déchets sous 30% par magasin</li>
+                    <li>Viser 20 % de déchets par magasin et par produit</li>
                     <li>Optimiser la production basée sur l'historique réel</li>
                   </ul>
                 </div>
