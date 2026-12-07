@@ -34,6 +34,7 @@ const Navbar: React.FC = () => {
     { name: 'Commandes', description: 'Demandes magasins', href: '/orders', visible: true, icon: ClipboardList, section: 'operations' },
     { name: 'Livraisons', description: 'Réceptions & déchets', href: '/delivery', visible: true, icon: Truck, section: 'operations' },
     { name: 'Statistiques', description: 'Analyse des performances', href: '/stats', visible: isAdmin, icon: BarChart3, section: 'management' },
+    { name: 'Contrôle des saisies', description: 'Réceptions & déchets manquants', href: '/controle-saisies', visible: isAdmin, icon: ClipboardCheck, section: 'management' },
     { name: 'Audit', description: 'Journal des activités', href: '/audit', visible: isAdmin, icon: ShieldCheck, section: 'management' },
     { name: 'Utilisateurs', description: 'Accès et rôles', href: '/users', visible: isAdmin, icon: Users, section: 'management' },
     { name: 'Administration', description: 'Magasins & catalogue', href: '/admin', visible: isAdmin, icon: Settings2, section: 'management' },
