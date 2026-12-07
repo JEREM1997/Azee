@@ -5,11 +5,12 @@
 const FUNCTION_URL = 'https://ephauclulllemylxomwl.supabase.co/functions/v1/import-manor-sales';
 const LABEL = 'KKOPS importé';
 
-function importManorSales() {
+function importManorSales(days) {
+  days = days || 7;
   const secret = PropertiesService.getScriptProperties().getProperty('MANOR_IMPORT_SECRET');
   if (!secret) throw new Error('MANOR_IMPORT_SECRET manquant dans les propriétés du script');
   const label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
-  const threads = GmailApp.search(`subject:SLSRPT filename:csv newer_than:7d -label:"${LABEL}"`);
+  const threads = GmailApp.search(`subject:SLSRPT filename:csv newer_than:${days}d -label:"${LABEL}"`);
 
   for (const thread of threads) {
     for (const message of thread.getMessages()) {
@@ -29,4 +30,9 @@ function importManorSales() {
     }
     thread.addLabel(label);
   }
+}
+
+// Run once by hand to import the past 60 days (Manor emails already in the mailbox).
+function backfillManorSales() {
+  importManorSales(60);
 }
