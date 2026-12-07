@@ -18,3 +18,7 @@ test('parseManorCsv keeps only the 8 box shops, sums duplicates, converts dates'
     { storeId: MANOR_STORES.SINS, boxId: MANOR_BOXES['7649995019036'], date: '2026-12-05', sold: 1 },
   ]);
 });
+
+test('parseManorCsv ignores the weekly consignment recap format', () => {
+  assert.deepEqual(parseManorCsv('INVOICING_RECIPIENT;CUSTOMER;CONTACT_CUSTOMER;PERDIOD_FROM;EAN_CODE;ORDER_QUANTITY\n="1";="2";="BASS-245";="02.11.2026";="7649995019036";="4.000"'), []);
+});
