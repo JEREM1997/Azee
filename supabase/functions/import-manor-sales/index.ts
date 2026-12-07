@@ -36,17 +36,19 @@ Deno.serve(async (req) => {
     for (const date of new Set(sales.map(s => s.date))) {
       const { data: rows, error } = await supabase
         .from('box_productions')
-        .select('id, box_id, quantity, received, store_productions!inner(store_id, delivery_date)')
+        .select('id, box_id, quantity, received, store_production_id, store_productions!inner(store_id, delivery_date)')
         .in('store_productions.store_id', Object.values(MANOR_STORES))
         .eq('store_productions.delivery_date', date);
       if (error) throw error;
 
       const left = new Map(sales.filter(s => s.date === date).map(s => [`${s.storeId}|${s.boxId}`, s.sold]));
       const seen = new Set<string>();
+      const deliveries = new Set<string>();
       // One delivery per store and day is expected; if several exist, sales fill them in order.
       for (const row of rows ?? []) {
         const key = `${(row.store_productions as any).store_id}|${row.box_id}`;
         seen.add(key);
+        deliveries.add(row.store_production_id);
         const received = row.received ?? row.quantity ?? 0;
         const soldHere = Math.min(left.get(key) ?? 0, received);
         if (left.has(key)) left.set(key, left.get(key)! - soldHere);
@@ -56,6 +58,12 @@ Deno.serve(async (req) => {
           .eq('id', row.id);
         if (upErr) throw upErr;
         updated++;
+      }
+      // Statistics ignore deliveries that are not confirmed with waste reported, as a shop would do in the app.
+      if (deliveries.size) {
+        const { error: flagErr } = await supabase.from('store_productions')
+          .update({ delivery_confirmed: true, waste_reported: true }).in('id', [...deliveries]);
+        if (flagErr) throw flagErr;
       }
       for (const [key, sold] of left) if (!seen.has(key)) missing.push(`${date} ${key} (vendu ${sold}, pas de livraison)`);
     }
