@@ -6,7 +6,7 @@ const FUNCTION_URL = 'https://ephauclulllemylxomwl.supabase.co/functions/v1/impo
 const LABEL = 'KKOPS importé';
 
 function importManorSales(days) {
-  days = days || 7;
+  days = typeof days === 'number' ? days : 7; // time triggers pass an event object, not a number
   const secret = PropertiesService.getScriptProperties().getProperty('MANOR_IMPORT_SECRET');
   if (!secret) throw new Error('MANOR_IMPORT_SECRET manquant dans les propriétés du script');
   const label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
