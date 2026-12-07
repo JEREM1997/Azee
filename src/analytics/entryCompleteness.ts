@@ -11,7 +11,11 @@ export interface StoreCompleteness {
 export function computeEntryCompleteness(plans: any[], from: string, before: string): StoreCompleteness[] {
   const byStore = new Map<string, StoreCompleteness>();
   for (const plan of plans || []) {
-    for (const store of plan?.stores || []) {
+    // plan.stores has approved customer orders merged in (no reception/waste to enter);
+    // delivery_entries keeps plan deliveries separate, like the statistics engine uses them.
+    const entries = Array.isArray(plan?.delivery_entries) && plan.delivery_entries.length ? plan.delivery_entries : plan?.stores || [];
+    for (const store of entries) {
+      if (store.source_type === 'order') continue;
       const date: string | undefined = (store.delivery_date || store.deliverydate || plan.date)?.slice(0, 10);
       const lines = [...(store.production_items || []), ...(store.box_productions || [])];
       // Only past sales days with something delivered can be checked.

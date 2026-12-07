@@ -21,3 +21,15 @@ test('computeEntryCompleteness flags unconfirmed or partially filled deliveries 
     { storeId: 'A', storeName: 'A', deliveries: 1, complete: 1, missingDates: [] },
   ]);
 });
+
+test('computeEntryCompleteness ignores approved customer orders merged into a delivery', () => {
+  const plans = [{ date: '2026-11-26',
+    stores: [entry('P', '2026-11-27', { production_items: [{ received: 4, waste: 1 }, { quantity: 6 }] })],
+    delivery_entries: [
+      { ...entry('P', '2026-11-27'), source_type: 'plan' },
+      { ...entry('P', '2026-11-27', { production_items: [{ quantity: 6, received: 6, waste: 0 }] }), source_type: 'order' },
+    ] }];
+  assert.deepEqual(computeEntryCompleteness(plans, '2026-11-01', '2026-12-07'), [
+    { storeId: 'P', storeName: 'P', deliveries: 1, complete: 1, missingDates: [] },
+  ]);
+});
