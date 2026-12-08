@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.39.7';
 import { resolveKkOpsAuthorization } from '../_shared/authorization.ts';
-import { parseManorCsv } from './parse.ts';
+import { MANOR_STORES, parseManorCsv } from './parse.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -31,22 +31,35 @@ Deno.serve(async (req) => {
     let updated = 0;
     const missing: string[] = [];
 
-    for (const s of sales) {
+    // Manor only lists boxes that sold: every box delivered to the 8 shops on a day covered by the file
+    // but absent from it sold 0, otherwise the forecast would read the empty row as "all sold".
+    for (const date of new Set(sales.map(s => s.date))) {
       const { data: rows, error } = await supabase
         .from('box_productions')
-        .select('id, quantity, received, store_productions!inner(store_id, delivery_date)')
-        .eq('store_productions.store_id', s.storeId)
-        .eq('store_productions.delivery_date', s.date)
-        .eq('box_id', s.boxId);
+        .select('id, box_id, quantity, received, store_production_id, store_productions!inner(store_id, delivery_date)')
+        .in('store_productions.store_id', Object.values(MANOR_STORES))
+        .eq('store_productions.delivery_date', date);
       if (error) throw error;
-      if (!rows?.length) { missing.push(`${s.date} ${s.storeId} ${s.boxId} (vendu ${s.sold}, pas de livraison)`); continue; }
 
+      const left = new Map(sales.filter(s => s.date === date).map(s => [`${s.storeId}|${s.boxId}`, s.sold]));
+      const seen = new Set<string>();
+      const deliveries = new Set<string>();
+      const rowsLeft = new Map<string, number>();
+      for (const row of rows ?? []) {
+        const key = `${(row.store_productions as any).store_id}|${row.box_id}`;
+        rowsLeft.set(key, (rowsLeft.get(key) ?? 0) + 1);
+      }
       // One delivery per store and day is expected; if several exist, sales fill them in order.
-      let left = s.sold;
-      for (const row of rows) {
-        const received = row.received ?? row.quantity ?? 0;
-        const soldHere = Math.min(left, received);
-        left -= soldHere;
+      for (const row of rows ?? []) {
+        const key = `${(row.store_productions as any).store_id}|${row.box_id}`;
+        seen.add(key);
+        deliveries.add(row.store_production_id);
+        rowsLeft.set(key, rowsLeft.get(key)! - 1);
+        const planned = row.received ?? row.quantity ?? 0;
+        // Manor sold more than planned: more was actually put on the shelf, so reception = sold (business rule).
+        const soldHere = rowsLeft.get(key) === 0 ? (left.get(key) ?? 0) : Math.min(left.get(key) ?? 0, planned);
+        const received = Math.max(planned, soldHere);
+        if (left.has(key)) left.set(key, left.get(key)! - soldHere);
         const { error: upErr } = await supabase
           .from('box_productions')
           .update({ received, waste: received - soldHere })
@@ -54,6 +67,13 @@ Deno.serve(async (req) => {
         if (upErr) throw upErr;
         updated++;
       }
+      // Statistics ignore deliveries that are not confirmed with waste reported, as a shop would do in the app.
+      if (deliveries.size) {
+        const { error: flagErr } = await supabase.from('store_productions')
+          .update({ delivery_confirmed: true, waste_reported: true }).in('id', [...deliveries]);
+        if (flagErr) throw flagErr;
+      }
+      for (const [key, sold] of left) if (!seen.has(key)) missing.push(`${date} ${key} (vendu ${sold}, pas de livraison)`);
     }
 
     return json({ lines: sales.length, updated, missing });

@@ -5,14 +5,18 @@
 const FUNCTION_URL = 'https://ephauclulllemylxomwl.supabase.co/functions/v1/import-manor-sales';
 const LABEL = 'KKOPS importé';
 
-function importManorSales() {
+function importManorSales(days) {
+  days = typeof days === 'number' ? days : 7; // time triggers pass an event object, not a number
   const secret = PropertiesService.getScriptProperties().getProperty('MANOR_IMPORT_SECRET');
   if (!secret) throw new Error('MANOR_IMPORT_SECRET manquant dans les propriétés du script');
   const label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
-  const threads = GmailApp.search(`subject:SLSRPT filename:csv newer_than:7d -label:"${LABEL}"`);
+  const threads = GmailApp.search(`filename:Body.csv newer_than:${days}d -label:"${LABEL}"`);
+  console.log(`${threads.length} mail(s) Manor trouvé(s)`);
 
   for (const thread of threads) {
     for (const message of thread.getMessages()) {
+      // Gmail search cannot match "SLSRPT" inside "SLSRPT_20010017", so the subject is checked here.
+      if (!/^SLSRPT/i.test(message.getSubject())) continue;
       for (const file of message.getAttachments()) {
         if (!/\.csv$/i.test(file.getName())) continue;
         const res = UrlFetchApp.fetch(FUNCTION_URL, {
@@ -29,4 +33,9 @@ function importManorSales() {
     }
     thread.addLabel(label);
   }
+}
+
+// Run once by hand to import the past 60 days (Manor emails already in the mailbox).
+function backfillManorSales() {
+  importManorSales(60);
 }
