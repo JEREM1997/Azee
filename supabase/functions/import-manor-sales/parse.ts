@@ -27,6 +27,8 @@ export function parseManorCsv(text: string): ManorSale[] {
   const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
   const header = lines[0].split(';').map(clean);
+  // Other Manor reports (e.g. the weekly consignment recap) have no LOCATION_ID: nothing to import, not an error.
+  if (!header.includes('LOCATION_ID')) return [];
   const col = (name: string) => {
     const i = header.indexOf(name);
     if (i < 0) throw new Error(`Colonne manquante dans le fichier Manor : ${name}`);
