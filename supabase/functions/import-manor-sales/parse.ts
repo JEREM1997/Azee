@@ -53,3 +53,42 @@ export function parseManorCsv(text: string): ManorSale[] {
   }
   return [...totals.values()];
 }
+
+// Public price per box (CHF). Update here when a price changes, or every sale will raise an alert.
+export const MANOR_BOX_PRICES: Record<string, { name: string; price: number }> = {
+  '7649995019203': { name: 'Boîte de 2 OG & Biscoff', price: 8.9 },
+  '7649995019180': { name: 'Boîte de 2 OG & Chocolate', price: 7.9 },
+  '7649995019197': { name: 'Boîte de 2 OG & Strawberry', price: 7.9 },
+  '7649995019036': { name: 'Boîte de 6 OG', price: 17.9 },
+  '7649995019043': { name: 'Boîte de 6 Assortis', price: 22.9 },
+};
+const SHOP_NAMES: Record<string, string> = {
+  BASS: 'Bâle', BIES: 'Biel', FRIS: 'Fribourg', LUGS: 'Lugano', MARS: 'Marin', MONS: 'Monthey', SIES: 'Sierre',
+  SINS: 'Sion', GENS: 'Genève', LAUS: 'Lausanne', VESS: 'Vésenaz', CHAS: 'Chavannes',
+};
+// Usual staff or small discounts stay above this share of the public price; below it, the sale is flagged.
+const MIN_PRICE_SHARE = 0.85;
+
+// Box sales of every Manor shop paid well under the public price (box scanned for something else, big markdown...).
+export function findPriceAlerts(text: string): string[] {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+  if (!lines.length) return [];
+  const header = lines[0].split(';').map(clean);
+  const [iLoc, iDate, iDateTo, iEan, iQty, iPrice] =
+    ['LOCATION_ID', 'PERIOD_FROM', 'PERIOD_TO', 'EAN_CODE', 'SALES_QUANTITY', 'REALIZED_SALES_PRICE'].map(n => header.indexOf(n));
+  if ([iLoc, iDate, iDateTo, iEan, iQty, iPrice].some(i => i < 0)) return [];
+  const chf = (n: number) => n.toFixed(2).replace('.', ',');
+  const alerts: string[] = [];
+  for (const line of lines.slice(1)) {
+    const cells = line.split(';').map(clean);
+    const box = MANOR_BOX_PRICES[cells[iEan]];
+    const qty = Number(cells[iQty]);
+    const paid = Number(cells[iPrice]);
+    if (!box || cells[iDate] !== cells[iDateTo] || !(qty > 0) || !Number.isFinite(paid)) continue;
+    const expected = qty * box.price;
+    if (paid >= expected * MIN_PRICE_SHARE) continue;
+    const shop = SHOP_NAMES[cells[iLoc]] ?? cells[iLoc];
+    alerts.push(`${cells[iDate].slice(0, 5)}, ${shop} : ${qty} × ${box.name} encaissé ${chf(paid)} CHF au lieu de ${chf(expected)} (écart ${chf(expected - paid)} CHF)`);
+  }
+  return alerts;
+}

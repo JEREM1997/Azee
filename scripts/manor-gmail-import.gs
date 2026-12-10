@@ -4,6 +4,8 @@
 // then Triggers > importManorSales, time-driven, every hour.
 const FUNCTION_URL = 'https://ephauclulllemylxomwl.supabase.co/functions/v1/import-manor-sales';
 const LABEL = 'KKOPS importé';
+const ALERT_TO = 'jeremie@krispykreme.ch';
+const ALERT_CC = 'nicolas@krispykreme.ch';
 
 function importManorSales(days) {
   days = typeof days === 'number' ? days : 7; // time triggers pass an event object, not a number
@@ -12,6 +14,7 @@ function importManorSales(days) {
   const label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
   const threads = GmailApp.search(`filename:Body.csv newer_than:${days}d -label:"${LABEL}"`);
   console.log(`${threads.length} mail(s) Manor trouvé(s)`);
+  const alerts = [];
 
   for (const thread of threads) {
     for (const message of thread.getMessages()) {
@@ -29,9 +32,15 @@ function importManorSales(days) {
         // Leave the email unlabelled on failure so the next hourly run retries it.
         if (res.getResponseCode() !== 200) throw new Error(`Import Manor échoué : ${res.getContentText()}`);
         console.log(res.getContentText());
+        alerts.push(...(JSON.parse(res.getContentText()).alerts || []));
       }
     }
     thread.addLabel(label);
+  }
+  if (alerts.length) {
+    GmailApp.sendEmail(ALERT_TO, `Alerte prix Manor : ${alerts.length} vente(s) à prix anormal`,
+      'Ventes de boîtes Manor encaissées plus de 15 % sous le prix public :\n\n- ' + alerts.join('\n- ') +
+      '\n\nMessage automatique KKOPS.', { cc: ALERT_CC });
   }
 }
 
