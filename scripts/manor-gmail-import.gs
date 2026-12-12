@@ -48,3 +48,28 @@ function importManorSales(days) {
 function backfillManorSales() {
   importManorSales(60);
 }
+
+// Reminder 48h after a delivery whose reception / waste is still missing in KKOPS.
+// Setup: Triggers > sendEntryReminders, time-driven, day timer (e.g. 9am to 10am).
+const REMINDERS_URL = 'https://ephauclulllemylxomwl.supabase.co/functions/v1/entry-reminders';
+
+function sendEntryReminders() {
+  const secret = PropertiesService.getScriptProperties().getProperty('MANOR_IMPORT_SECRET');
+  const res = UrlFetchApp.fetch(REMINDERS_URL, { method: 'post', headers: { 'x-import-secret': secret }, muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error(`Rappels KKOPS échoués : ${res.getContentText()}`);
+  const { date, reminders, noEmail } = JSON.parse(res.getContentText());
+  const day = `${date.slice(8, 10)}.${date.slice(5, 7)}.${date.slice(0, 4)}`;
+  for (const r of reminders) {
+    GmailApp.sendEmail(r.email, `Rappel KKOPS : réception et déchets du ${day} à compléter`,
+      `Bonjour,\n\nLa réception et les déchets de la livraison du ${day} pour ${r.store} ne sont pas encore complétés dans KKOPS.\n\n` +
+      `Merci de les saisir dès que possible sur https://kkops.netlify.app : sans ces chiffres, nous ne pouvons pas ajuster vos quantités.\n\n` +
+      `Merci et belle journée,\n\nKrispy Kreme Switzerland`, { cc: ALERT_CC });
+  }
+  // Shops still incomplete but with no reminder email set in KKOPS: tell Jérémie so nobody is forgotten.
+  if (noEmail.length) {
+    GmailApp.sendEmail(ALERT_TO, `KKOPS : ${noEmail.length} magasin(s) sans email de rappel`,
+      `Livraison du ${day} incomplète, mais aucun email de rappel n'est renseigné pour :\n\n- ${noEmail.join('\n- ')}\n\n` +
+      `À ajouter dans KKOPS > Contrôle des saisies.`);
+  }
+  console.log(res.getContentText());
+}

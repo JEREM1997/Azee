@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ClipboardCheck, RefreshCw } from 'lucide-react';
 import { productionService } from '../services/productionService';
+import { apiService } from '../services/apiService';
 import { computeEntryCompleteness, StoreCompleteness } from '../analytics/entryCompleteness';
 import { addDays, toIsoDate } from '../analytics/salesDate';
 import { MetricStrip, PageError, PageHeader } from '../components/PageExperience';
@@ -16,6 +17,20 @@ const EntryControlPage: React.FC = () => {
   const [rows, setRows] = useState<StoreCompleteness[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [emails, setEmails] = useState<Record<string, string>>({});
+  const [savedEmails, setSavedEmails] = useState<Record<string, string>>({});
+
+  const saveEmail = async (storeId: string) => {
+    const email = (emails[storeId] || '').trim();
+    if (email === (savedEmails[storeId] || '')) return;
+    try {
+      await apiService.invoke('entry-reminders', { action: 'set-email', storeId, email });
+      setSavedEmails(prev => ({ ...prev, [storeId]: email }));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Impossible d'enregistrer l'email");
+      setEmails(prev => ({ ...prev, [storeId]: savedEmails[storeId] || '' }));
+    }
+  };
 
   const load = async () => {
     try {
@@ -25,6 +40,9 @@ const EntryControlPage: React.FC = () => {
       const plans = await productionService.getProductionPlans(addDays(start, -1), end, true);
       const before = addDays(end, 1) < today ? addDays(end, 1) : today;
       setRows(computeEntryCompleteness(plans, start, before));
+      const { data } = await apiService.invoke<{ emails: Record<string, string> }>('entry-reminders', {});
+      setEmails(data?.emails || {});
+      setSavedEmails(data?.emails || {});
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de charger les livraisons');
     } finally {
@@ -46,7 +64,7 @@ const EntryControlPage: React.FC = () => {
   return (
     <div className="px-4 sm:px-0">
       <PageHeader eyebrow="Qualité des données" title="Contrôle des saisies"
-        description="Réceptions et déchets non saisis par magasin. Sans ces saisies, les statistiques et la prévision IA ignorent la livraison."
+        description="Réceptions et déchets non saisis par magasin. Sans ces saisies, les statistiques et la prévision IA ignorent la livraison. Un email de rappel part 48 h après une livraison incomplète."
         icon={ClipboardCheck}
         actions={<button onClick={load} disabled={loading} className="mt-4 inline-flex items-center rounded-md bg-krispy-green px-4 py-2 text-sm font-medium text-white hover:bg-krispy-green-dark disabled:opacity-50 sm:mt-0">
           <RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Actualiser</button>} />
@@ -69,11 +87,11 @@ const EntryControlPage: React.FC = () => {
           <div className="overflow-x-auto">
             <table className="responsive-table min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50"><tr>
-                {['Magasin', 'Livraisons', 'Complètes', 'Incomplètes', 'Jours à compléter'].map(h =>
+                {['Magasin', 'Livraisons', 'Complètes', 'Incomplètes', 'Jours à compléter', 'Email de rappel'].map(h =>
                   <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">{h}</th>)}
               </tr></thead>
               <tbody className="divide-y divide-gray-200 bg-white">
-                {!rows?.length && <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-gray-500">Aucune livraison sur cette période.</td></tr>}
+                {!rows?.length && <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-gray-500">Aucune livraison sur cette période.</td></tr>}
                 {rows?.map(r => {
                   const missing = r.deliveries - r.complete;
                   return <tr key={r.storeId} className={missing ? 'bg-red-50/40' : ''}>
@@ -84,6 +102,12 @@ const EntryControlPage: React.FC = () => {
                     <td data-label="Jours à compléter" className="px-4 py-3 text-sm">
                       <div className="flex flex-wrap gap-1">{r.missingDates.map(d =>
                         <span key={d} className="rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-700">{fmt(d)}</span>)}</div>
+                    </td>
+                    <td data-label="Email de rappel" className="px-4 py-3 text-sm">
+                      <input type="email" value={emails[r.storeId] || ''} placeholder="Pas de rappel"
+                        aria-label={`Email de rappel ${r.storeName}`}
+                        onChange={e => setEmails(prev => ({ ...prev, [r.storeId]: e.target.value }))}
+                        onBlur={() => saveEmail(r.storeId)} className={`${inputClass} min-w-[200px]`} />
                     </td>
                   </tr>;
                 })}
