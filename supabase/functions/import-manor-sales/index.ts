@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.39.7';
 import { resolveKkOpsAuthorization } from '../_shared/authorization.ts';
-import { MANOR_STORES, parseManorCsv } from './parse.ts';
+import { MANOR_STORES, findPriceAlerts, parseManorCsv } from './parse.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -27,7 +27,9 @@ Deno.serve(async (req) => {
       if (resolveKkOpsAuthorization(roleRow, user).role !== 'admin') return json({ error: 'Réservé aux admins' }, 403);
     }
 
-    const sales = parseManorCsv(await req.text());
+    const csv = await req.text();
+    const sales = parseManorCsv(csv);
+    const alerts = findPriceAlerts(csv);
     let updated = 0;
     const missing: string[] = [];
 
@@ -76,7 +78,7 @@ Deno.serve(async (req) => {
       for (const [key, sold] of left) if (!seen.has(key)) missing.push(`${date} ${key} (vendu ${sold}, pas de livraison)`);
     }
 
-    return json({ lines: sales.length, updated, missing });
+    return json({ lines: sales.length, updated, missing, alerts });
   } catch (err) {
     return json({ error: err instanceof Error ? err.message : 'Erreur inconnue' }, 400);
   }
