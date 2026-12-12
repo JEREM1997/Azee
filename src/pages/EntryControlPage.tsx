@@ -19,6 +19,7 @@ const EntryControlPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [savedEmails, setSavedEmails] = useState<Record<string, string>>({});
+  const [justSaved, setJustSaved] = useState<string | null>(null);
 
   const saveEmail = async (storeId: string) => {
     const email = (emails[storeId] || '').trim();
@@ -26,6 +27,8 @@ const EntryControlPage: React.FC = () => {
     try {
       await apiService.invoke('entry-reminders', { action: 'set-email', storeId, email });
       setSavedEmails(prev => ({ ...prev, [storeId]: email }));
+      setJustSaved(storeId);
+      setTimeout(() => setJustSaved(cur => (cur === storeId ? null : cur)), 2500);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Impossible d'enregistrer l'email");
       setEmails(prev => ({ ...prev, [storeId]: savedEmails[storeId] || '' }));
@@ -107,7 +110,9 @@ const EntryControlPage: React.FC = () => {
                       <input type="email" value={emails[r.storeId] || ''} placeholder="Pas de rappel"
                         aria-label={`Email de rappel ${r.storeName}`}
                         onChange={e => setEmails(prev => ({ ...prev, [r.storeId]: e.target.value }))}
-                        onBlur={() => saveEmail(r.storeId)} className={`${inputClass} min-w-[200px]`} />
+                        onBlur={() => saveEmail(r.storeId)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                        className={`${inputClass} min-w-[200px]`} />
+                      {justSaved === r.storeId && <p role="status" className="mt-1 text-xs font-medium text-krispy-green">✓ Enregistré</p>}
                     </td>
                   </tr>;
                 })}
