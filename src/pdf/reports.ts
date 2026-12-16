@@ -74,8 +74,7 @@ export interface DeliveryPdfData {storeName:string;productionDate?:string;delive
 const present=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0;
 const orderTypeLabel=(value:string)=>({b2b:'B2B',retail:'Retail'}[value.toLowerCase()]||value);
 const paymentStatusLabel=(value:string)=>({a_facturer:'À facturer',deja_paye:'Déjà payé',a_la_livraison:'À la livraison'}[value.toLowerCase()]||value);
-export const buildDeliveryPdf=(data:DeliveryPdfData,logo?:PdfImage|null)=>{
-  const doc=createPdf('portrait',{title:`Bon de livraison - ${data.storeName}`,subject:'Contrôle de livraison'});
+const drawDeliveryNote=(doc:ReturnType<typeof createPdf>,data:DeliveryPdfData,logo?:PdfImage|null)=>{
   let y=addDocumentHeader(doc,{title:'Bon de livraison',subtitle:data.sourceLabel,period:data.deliveryDate,scope:data.storeName,logo});
   const isOrder=/commande|b2b|client|externe/i.test(data.sourceLabel)||!!data.reference;
   const showConditioning=isOrder&&data.items.some(item=>present(item.conditioning));
@@ -116,8 +115,19 @@ export const buildDeliveryPdf=(data:DeliveryPdfData,logo?:PdfImage|null)=>{
   doc.setDrawColor(...PDF_COLORS.line);doc.roundedRect(PDF_MARGIN,receptionY,doc.internal.pageSize.getWidth()-PDF_MARGIN*2,16,2,2,'S');
   doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(...PDF_COLORS.muted);doc.text('RÉCEPTION MAGASIN',PDF_MARGIN+4,receptionY+5);
   doc.setFont('helvetica','normal');doc.text('Nom / initiales :',PDF_MARGIN+4,receptionY+11);doc.text('Heure :',92,receptionY+11);doc.text('Signature :',135,receptionY+11);
+};
+export const buildDeliveryPdf=(data:DeliveryPdfData,logo?:PdfImage|null)=>{
+  const doc=createPdf('portrait',{title:`Bon de livraison - ${data.storeName}`,subject:'Contrôle de livraison'});
+  drawDeliveryNote(doc,data,logo);
   addDocumentFooters(doc,{documentName:'Bon de livraison',period:data.deliveryDate});
   return{doc,filename:safePdfFilename(['KKOPS','Bon-livraison',data.storeName,data.deliveryDate])};
+};
+// Every delivery note of a day in one PDF, each starting on its own page.
+export const buildDailyDeliveryPdf=(notes:DeliveryPdfData[],deliveryDate:string,logo?:PdfImage|null)=>{
+  const doc=createPdf('portrait',{title:`Bons de livraison - ${deliveryDate}`,subject:'Contrôle de livraison'});
+  notes.forEach((note,i)=>{if(i)doc.addPage();drawDeliveryNote(doc,note,logo);});
+  addDocumentFooters(doc,{documentName:'Bons de livraison',period:deliveryDate});
+  return{doc,filename:safePdfFilename(['KKOPS','Bons-livraison',deliveryDate])};
 };
 
 export interface ProductionPlanPdfData {date:string;stores:Array<{name:string;deliveryDate:string;items:Array<{name:string;form:string;quantity:number}>;boxes:Array<{name:string;quantity:number;size:number|null}>}>}

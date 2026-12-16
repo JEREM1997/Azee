@@ -1,10 +1,10 @@
 import ContentSkeleton from '../components/ContentSkeleton';
 import React, { useState, useEffect } from 'react';
 import { flushSync } from 'react-dom';
-import { Edit, Check, Printer, FileText, TruckIcon, AlertTriangle, Truck } from 'lucide-react';
+import { Edit, Check, Printer, FileText, TruckIcon, AlertTriangle, Truck, FileDown } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useAdmin } from '../context/AdminContext';
-import { buildDeliveryPdf } from '../pdf/reports';
+import { buildDailyDeliveryPdf, buildDeliveryPdf, DeliveryPdfData } from '../pdf/reports';
 import { loadPdfImage } from '../pdf/pdfKit';
 import kkOpsLogo from '../assets/digital_72_png-KK_logo_Red_Green_FNL.png';
 import { apiService } from '../services/apiService';
@@ -478,39 +478,57 @@ const DeliveryPage: React.FC = () => {
     isAdmin || currentUserStoreIds.includes(storeDetails.store_id)
   );
 
+  // Unsaved edits on the open delivery are shown in its note; other deliveries use what is saved.
+  const toDeliveryPdfData = (store: any, live: boolean): DeliveryPdfData => {
+    const productionDate = store.production_date || currentPlan?.date || new Date().toISOString().slice(0, 10);
+    return {
+      storeName: getStoreDisplayName(store),
+      productionDate,
+      deliveryDate: store.deliverydate || productionDate,
+      sourceLabel: store.source_label || 'Plan habituel',
+      reference: store.source_order_id || undefined,
+      customerName: store.customer_name || undefined,
+      customerPhone: store.customer_phone || undefined,
+      orderType: store.order_type || undefined,
+      paymentStatus: store.payment_status || undefined,
+      companyName: store.company_name || undefined,
+      billingAddress: store.billing_address || undefined,
+      deliveryAddress: store.delivery_address || undefined,
+      conditioning: store.conditioning || undefined,
+      handledBy: store.handledBy || undefined,
+      deliveredBy: store.deliveredBy || undefined,
+      comments: store.comments || undefined,
+      items: (store.production_items || []).slice().sort((a: any, b: any) => compareText(a.variety_name, b.variety_name)).map((item: any) => ({
+        name: getVarietyDisplayName(item), conditioning: item.conditioning || undefined, planned: item.quantity,
+        received: (live ? receivedQuantities[item.id] : undefined) ?? item.received ?? null,
+        waste: (live ? wasteQuantities[item.id] : undefined) ?? item.waste ?? null,
+      })),
+      boxes: (store.box_productions || []).slice().sort((a: any, b: any) => compareText(a.box_name, b.box_name)).map((box: any) => ({
+        name: getBoxDisplayName(box), planned: box.quantity,
+        received: (live ? boxReceivedQuantities[box.id] : undefined) ?? box.received ?? null,
+        waste: (live ? boxWasteQuantities[box.id] : undefined) ?? box.waste ?? null,
+      })),
+    };
+  };
+
   const generateDeliveryBulletin = async () => {
     if (!storeDetails || generatingPdf) return;
     setGeneratingPdf(true);
     try {
-    const productionDate = storeDetails.production_date || currentPlan?.date || new Date().toISOString().slice(0, 10);
-    const deliveryDate = storeDetails.deliverydate || productionDate;
-    const logo = await loadPdfImage(kkOpsLogo);
-    const report = buildDeliveryPdf({
-      storeName: getStoreDisplayName(storeDetails),
-      productionDate,
-      deliveryDate,
-      sourceLabel: storeDetails.source_label || 'Plan habituel',
-      reference: storeDetails.source_order_id || undefined,
-      customerName: storeDetails.customer_name || undefined,
-      customerPhone: storeDetails.customer_phone || undefined,
-      orderType: storeDetails.order_type || undefined,
-      paymentStatus: storeDetails.payment_status || undefined,
-      companyName: storeDetails.company_name || undefined,
-      billingAddress: storeDetails.billing_address || undefined,
-      deliveryAddress: storeDetails.delivery_address || undefined,
-      conditioning: storeDetails.conditioning || undefined,
-      handledBy: storeDetails.handledBy || undefined,
-      deliveredBy: storeDetails.deliveredBy || undefined,
-      comments: storeDetails.comments || undefined,
-      items: (storeDetails.production_items || []).slice().sort((a,b)=>compareText(a.variety_name,b.variety_name)).map(item=>({
-        name: getVarietyDisplayName(item), conditioning:item.conditioning || undefined, planned:item.quantity,
-        received: receivedQuantities[item.id] ?? item.received ?? null, waste:wasteQuantities[item.id] ?? item.waste ?? null,
-      })),
-      boxes: (storeDetails.box_productions || []).slice().sort((a,b)=>compareText(a.box_name,b.box_name)).map(box=>({
-        name:getBoxDisplayName(box),planned:box.quantity,received:boxReceivedQuantities[box.id] ?? box.received ?? null,waste:boxWasteQuantities[box.id] ?? box.waste ?? null,
-      })),
-    },logo);
-    report.doc.save(report.filename);
+      const report = buildDeliveryPdf(toDeliveryPdfData(storeDetails, true), await loadPdfImage(kkOpsLogo));
+      report.doc.save(report.filename);
+    } finally {
+      setGeneratingPdf(false);
+    }
+  };
+
+  const generateAllBulletins = async () => {
+    if (!userStores.length || generatingPdf) return;
+    setGeneratingPdf(true);
+    try {
+      const notes = userStores.map(store => toDeliveryPdfData(store, store.id === selectedStore));
+      const report = buildDailyDeliveryPdf(notes, deliveryDate, await loadPdfImage(kkOpsLogo));
+      report.doc.save(report.filename);
     } finally {
       setGeneratingPdf(false);
     }
@@ -785,6 +803,17 @@ const DeliveryPage: React.FC = () => {
               <TruckIcon className="h-5 w-5 mr-2 text-krispy-green" />
               Livraisons du Jour
             </h2>
+            {userStores.length > 0 && (
+              <button
+                type="button"
+                onClick={generateAllBulletins}
+                disabled={generatingPdf}
+                className="mt-3 inline-flex w-full items-center justify-center rounded-md border border-krispy-green px-3 py-2 text-sm font-medium text-krispy-green hover:bg-krispy-green hover:text-white disabled:opacity-50"
+              >
+                <FileDown className="mr-2 h-4 w-4" />
+                {generatingPdf ? 'Préparation…' : `Tous les bulletins du jour (${userStores.length})`}
+              </button>
+            )}
           </div>
           <div className="p-4">
             <div className="space-y-2">
