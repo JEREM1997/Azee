@@ -201,7 +201,8 @@ export type OrderPaymentStatus = 'deja_paye' | 'a_facturer' | 'a_la_livraison';
 export type OrderType = 'retail' | 'b2b';
 
 export interface OrderLineItem {
-  varietyId: string;
+  varietyId: string; // '' for a box line
+  boxId?: string;
   quantity: number;
   conditioning: string;
 }
