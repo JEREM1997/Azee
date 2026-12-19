@@ -133,7 +133,7 @@ async function loadApprovedOrderAdjustments(supabaseClient: any, productionDate:
 
   const { data: orderItems, error: itemsError } = await supabaseClient
     .from('order_items')
-    .select('order_id, variety_id, quantity')
+    .select('order_id, variety_id, box_id, quantity')
     .in('order_id', orderIds);
 
   if (itemsError) {
@@ -153,7 +153,8 @@ async function loadApprovedOrderAdjustments(supabaseClient: any, productionDate:
       acc[storeId] = {};
     }
 
-    acc[storeId][item.variety_id] = (acc[storeId][item.variety_id] || 0) + (Number(item.quantity) || 0);
+    const key = item.box_id ? `box:${item.box_id}` : item.variety_id;
+    acc[storeId][key] = (acc[storeId][key] || 0) + (Number(item.quantity) || 0);
     return acc;
   }, {});
 }
@@ -184,7 +185,9 @@ function subtractApprovedOrdersFromPlan(
         .filter(Boolean);
 
       const itemsTotal = nextItems.reduce((sum: number, item: any) => sum + (Number(item.quantity) || 0), 0);
-      const boxes = Array.isArray(store.boxes) ? store.boxes.filter((box: any) => (Number(box?.quantity) || 0) > 0) : [];
+      const boxes = (Array.isArray(store.boxes) ? store.boxes : [])
+        .map((box: any) => ({ ...box, quantity: Math.max((Number(box?.quantity) || 0) - (approvedItems[`box:${box.boxId}`] || 0), 0) }))
+        .filter((box: any) => box.quantity > 0);
       const boxesTotal = boxes.reduce((sum: number, box: any) => {
         const boxSize = Number(boxSizeMap.get(box.boxId)) || 12;
         return sum + (Number(box.quantity) || 0) * boxSize;

@@ -68,7 +68,8 @@ async function loadOrdersWithItems(supabaseClient: any, ordersQuery: any) {
     }
 
     acc[item.order_id].push({
-      varietyId: item.variety_id,
+      varietyId: item.variety_id ?? '',
+      boxId: item.box_id ?? undefined,
       quantity: item.quantity,
       conditioning: item.conditioning,
     });
@@ -228,7 +229,9 @@ Deno.serve(async req => {
       const { error: itemsError } = await supabaseClient.from('order_items').insert(
         items.map((item: any) => ({
           order_id: orderData.id,
-          variety_id: item.varietyId,
+          // A line is either a doughnut variety or a box.
+          variety_id: item.boxId ? null : item.varietyId,
+          box_id: item.boxId || null,
           quantity: item.quantity,
           conditioning: item.conditioning,
         }))
@@ -359,7 +362,8 @@ Deno.serve(async req => {
       }
 
       const items = (itemsData || []).map((item: any) => ({
-        varietyId: item.variety_id,
+        varietyId: item.variety_id ?? '',
+        boxId: item.box_id ?? undefined,
         quantity: item.quantity,
         conditioning: item.conditioning,
       }));
@@ -465,7 +469,9 @@ Deno.serve(async req => {
       const { error: insertItemsError } = await supabaseClient.from('order_items').insert(
         items.map((item: any) => ({
           order_id: orderId,
-          variety_id: item.varietyId,
+          // A line is either a doughnut variety or a box.
+          variety_id: item.boxId ? null : item.varietyId,
+          box_id: item.boxId || null,
           quantity: item.quantity,
           conditioning: item.conditioning,
         }))

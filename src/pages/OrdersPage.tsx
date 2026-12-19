@@ -8,7 +8,7 @@ import {
   updateOrder,
   updateOrderProduction,
 } from '../services/ordersService';
-import { DonutVariety, Order, OrderLineItem, OrderPaymentStatus, OrderType, Store } from '../types';
+import { BoxConfiguration, DonutVariety, Order, OrderLineItem, OrderPaymentStatus, OrderType, Store } from '../types';
 import { ShoppingCart } from 'lucide-react';
 import { MetricStrip, PageHeader } from '../components/PageExperience';
 import ContentSkeleton from '../components/ContentSkeleton';
@@ -41,9 +41,12 @@ const orderTypeLabels: Record<OrderType, string> = {
   b2b: 'B2B',
 };
 
-const conditioningOptions = ['Boite 6', 'Boite 12', 'Sachet individuel'];
+const conditioningOptions = ['Boite 3', 'Boite 6', 'Boite 12', 'Sachet individuel'];
+// Conditioning stored on box lines: the box is its own packaging.
+const BOX_CONDITIONING = 'Boîte';
 
 const formatConditioningLabel = (conditioning: string) => {
+  if (conditioning === 'Boite 3') return 'Boîte 3';
   if (conditioning === 'Boite 6') return 'Boîte 6';
   if (conditioning === 'Boite 12') return 'Boîte 12';
   if (conditioning === 'Sachet individuel') return 'Sachet individuel';
@@ -65,36 +68,42 @@ const buildInitialForm = (storeId: string, catalogue: DonutVariety[]): OrderForm
     storeId,
     orderType: 'retail',
     paymentStatus: 'a_facturer',
-    conditioning: conditioningOptions[1],
+    conditioning: 'Boite 12',
     handledBy: '',
     deliveredBy: '',
     comments: '',
     items: firstVariety
-      ? [{ varietyId: firstVariety.id, quantity: 12, conditioning: conditioningOptions[1] }]
+      ? [{ varietyId: firstVariety.id, quantity: 12, conditioning: 'Boite 12' }]
       : [],
   };
 };
 
 const ORDERS_DRAFT_STORAGE_KEY = 'orders-form-draft-v1';
 
-const sanitizeItems = (items: OrderLineItem[], catalogue: DonutVariety[]): OrderLineItem[] => {
+const sanitizeItems = (items: OrderLineItem[], catalogue: DonutVariety[], boxCatalogue: BoxConfiguration[] = []): OrderLineItem[] => {
   if (!catalogue.length) return [];
 
   const defaultVarietyId = catalogue[0].id;
   const allowedVarietyIds = new Set(catalogue.map((entry) => entry.id));
+  const allowedBoxIds = new Set(boxCatalogue.map((entry) => entry.id));
 
   return items
     .filter((item) => Number(item.quantity) > 0)
-    .map((item) => ({
+    .map((item) => item.boxId && allowedBoxIds.has(item.boxId) ? ({
+      varietyId: '',
+      boxId: item.boxId,
+      quantity: Number(item.quantity),
+      conditioning: BOX_CONDITIONING,
+    }) : ({
       varietyId: allowedVarietyIds.has(item.varietyId) ? item.varietyId : defaultVarietyId,
       quantity: Number(item.quantity) > 0 ? Number(item.quantity) : 1,
-      conditioning: item.conditioning || conditioningOptions[0],
+      conditioning: item.conditioning || 'Boite 6',
     }));
 };
 
 const OrdersPage: React.FC = () => {
   const { user, isAdmin, isProduction } = useAuth();
-  const { stores, varieties, loading: adminLoading, error: adminError, refresh } = useAdmin();
+  const { stores, varieties, boxes, loading: adminLoading, error: adminError, refresh } = useAdmin();
 
   const [form, setForm] = useState<OrderFormState | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -114,6 +123,12 @@ const OrdersPage: React.FC = () => {
     () => varieties.filter((variety) => variety.isActive && variety.isOrderable !== false),
     [varieties]
   );
+
+  const boxCatalogue = useMemo(() => (boxes || []).filter((box) => box.isActive), [boxes]);
+  const productLabel = (item: OrderLineItem) =>
+    item.boxId
+      ? (boxes || []).find((box) => box.id === item.boxId)?.name || 'Boîte'
+      : catalogue.find((entry) => entry.id === item.varietyId)?.name || item.varietyId;
 
   const storeOptions = useMemo<Store[]>(() => {
     const activeStores = stores.filter((store) => store.isActive);
@@ -166,7 +181,8 @@ const OrdersPage: React.FC = () => {
           : 'a_facturer';
       const safeItems = sanitizeItems(
         Array.isArray(parsedDraft.items) ? parsedDraft.items : [],
-        catalogue
+        catalogue,
+        boxCatalogue
       );
 
       setForm({
@@ -191,7 +207,7 @@ const OrdersPage: React.FC = () => {
       console.warn('Impossible de restaurer le brouillon de commande.', error);
       setForm(initialForm);
     }
-  }, [adminLoading, catalogue, preferredStoreId, storeOptions]);
+  }, [adminLoading, catalogue, boxCatalogue, preferredStoreId, storeOptions]);
 
   useEffect(() => {
     if (!form) return;
@@ -240,6 +256,19 @@ const OrdersPage: React.FC = () => {
     });
   };
 
+  // One select lists varieties and boxes; box options are prefixed so both kinds of id stay distinct.
+  const handleProductChange = (index: number, value: string) => {
+    setForm((prev) => {
+      if (!prev) return prev;
+      const items = [...prev.items];
+      const current = items[index];
+      items[index] = value.startsWith('box:')
+        ? { ...current, varietyId: '', boxId: value.slice(4), conditioning: BOX_CONDITIONING }
+        : { ...current, varietyId: value, boxId: undefined, conditioning: current.boxId ? 'Boite 12' : current.conditioning };
+      return { ...prev, items };
+    });
+  };
+
   const handleAddItem = () => {
     if (!form || !catalogue.length) return;
 
@@ -253,7 +282,7 @@ const OrdersPage: React.FC = () => {
           {
             varietyId: catalogue[0].id,
             quantity: 6,
-            conditioning: prev.conditioning || conditioningOptions[0],
+            conditioning: prev.conditioning || 'Boite 6',
           },
         ],
       };
@@ -274,7 +303,7 @@ const OrdersPage: React.FC = () => {
     if (!form.customerName.trim()) errors.push('Le nom du client est requis.');
     if (!form.customerPhone.trim()) errors.push('Le numéro de téléphone est requis.');
     if (!form.deliveryDate) errors.push('La date de livraison est requise.');
-    if (!form.items.length) errors.push('Ajoutez au moins une variété.');
+    if (!form.items.length) errors.push('Ajoutez au moins un produit.');
     if (form.items.some((item) => item.quantity <= 0)) {
       errors.push('Chaque ligne doit avoir une quantité positive.');
     }
@@ -292,11 +321,11 @@ const OrdersPage: React.FC = () => {
     storeId: order.storeId,
     orderType: order.orderType,
     paymentStatus: order.paymentStatus,
-    conditioning: order.conditioning || conditioningOptions[1],
+    conditioning: order.conditioning || 'Boite 12',
     handledBy: order.handledBy || '',
     deliveredBy: order.deliveredBy || '',
     comments: order.comments || '',
-    items: sanitizeItems(order.items, catalogue),
+    items: sanitizeItems(order.items, catalogue, boxCatalogue),
   });
 
   const resetForm = (storeId: string) => {
@@ -746,20 +775,29 @@ const OrdersPage: React.FC = () => {
                 >
                   <div className="md:col-span-5">
                     <label className="block text-sm font-medium text-gray-700">
-                      Variété
+                      Produit
                     </label>
                     <select
-                      value={item.varietyId}
-                      onChange={(event) =>
-                        handleItemChange(index, 'varietyId', event.target.value)
-                      }
+                      value={item.boxId ? `box:${item.boxId}` : item.varietyId}
+                      onChange={(event) => handleProductChange(index, event.target.value)}
                       className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-krispy-green focus:ring-krispy-green"
                     >
-                      {catalogue.map((variety) => (
-                        <option key={variety.id} value={variety.id}>
-                          {variety.name}
-                        </option>
-                      ))}
+                      <optgroup label="Doughnuts">
+                        {catalogue.map((variety) => (
+                          <option key={variety.id} value={variety.id}>
+                            {variety.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {boxCatalogue.length > 0 && (
+                        <optgroup label="Boîtes">
+                          {boxCatalogue.map((box) => (
+                            <option key={box.id} value={`box:${box.id}`}>
+                              {box.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
                     </select>
                   </div>
 
@@ -782,6 +820,9 @@ const OrdersPage: React.FC = () => {
                     <label className="block text-sm font-medium text-gray-700">
                       Conditionnement
                     </label>
+                    {item.boxId ? (
+                      <p className="mt-1 px-3 py-2 text-sm text-gray-500">Boîte prête (nombre de boîtes)</p>
+                    ) : (
                     <select
                       value={item.conditioning}
                       onChange={(event) =>
@@ -795,6 +836,7 @@ const OrdersPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                    )}
                   </div>
 
                   <div className="md:col-span-1 flex justify-end">
@@ -985,20 +1027,16 @@ const OrdersPage: React.FC = () => {
                       <td data-label="Articles" className="px-4 py-4 text-sm text-gray-900">
                         <ul className="space-y-1">
                           {order.items.map((item, itemIndex) => {
-                            const variety = catalogue.find(
-                              (entry) => entry.id === item.varietyId
-                            );
-
                             return (
                               <li
-                                key={`${order.id}-${item.varietyId}-${itemIndex}`}
+                                key={`${order.id}-${item.boxId || item.varietyId}-${itemIndex}`}
                                 className="flex flex-col"
                               >
                                 <span className="font-medium">
-                                  {variety?.name || item.varietyId}
+                                  {productLabel(item)}
                                 </span>
                                 <span className="text-gray-600 text-xs">
-                                  {item.quantity} x {formatConditioningLabel(item.conditioning)}
+                                  {item.boxId ? `${item.quantity} boîte(s)` : `${item.quantity} x ${formatConditioningLabel(item.conditioning)}`}
                                 </span>
                               </li>
                             );

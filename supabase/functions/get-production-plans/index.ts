@@ -82,7 +82,7 @@ async function fetchApprovedOrdersForRange(
   for (let index = 0; index < orderIds.length; index += 100) {
     const idChunk = orderIds.slice(index, index + 100);
     const { data, error: itemsError } = await supabaseClient.from('order_items')
-      .select('order_id, variety_id, quantity, conditioning')
+      .select('order_id, variety_id, box_id, quantity, conditioning')
       .in('order_id', idChunk)
       .order('order_id', { ascending: true });
     if (itemsError) {
@@ -100,7 +100,12 @@ async function fetchApprovedOrdersForRange(
     return acc;
   }, {});
 
-  const varietyIds = [...new Set((itemsData || []).map((item: any) => item.variety_id))];
+  const varietyIds = [...new Set((itemsData || []).map((item: any) => item.variety_id).filter(Boolean))];
+  const boxIds = [...new Set((itemsData || []).map((item: any) => item.box_id).filter(Boolean))];
+  const { data: boxesData } = boxIds.length
+    ? await supabaseClient.from('box_configurations').select('id, name, size').in('id', boxIds)
+    : { data: [] };
+  const boxesById = new Map((boxesData || []).map((box: any) => [box.id, box]));
   const { data: varietiesData } = varietyIds.length
     ? await supabaseClient.from('donut_varieties').select('id, name, form_id').in('id', varietyIds)
     : { data: [] };
@@ -116,6 +121,17 @@ async function fetchApprovedOrdersForRange(
   return ordersData.map((order: any) => ({
     ...order,
     items: (itemsByOrder[order.id] || []).map((item: any) => {
+      if (item.box_id) {
+        const box: any = boxesById.get(item.box_id);
+        return {
+          box_id: item.box_id,
+          box_name: box?.name || item.box_id,
+          box_size: Number(box?.size) || 0,
+          quantity: Number(item.quantity) || 0,
+          received: null,
+          waste: null,
+        };
+      }
       const variety = varietiesById.get(item.variety_id);
       return {
         variety_id: item.variety_id,
@@ -164,13 +180,18 @@ function createDeliveryEntryFromOrder(order: any) {
     confirmed: false,
     delivery_confirmed: true,
     waste_reported: true,
-    production_items: (order.items || []).map((item: any) => ({
+    production_items: (order.items || []).filter((item: any) => !item.box_id).map((item: any) => ({
       ...item,
       id: `order-item:${order.id}:${item.variety_id}:${item.conditioning || 'sans-conditionnement'}`,
       received: Number(item.quantity) || 0,
       waste: 0,
     })),
-    box_productions: [],
+    box_productions: (order.items || []).filter((item: any) => item.box_id).map((item: any) => ({
+      ...item,
+      id: `order-box:${order.id}:${item.box_id}`,
+      received: Number(item.quantity) || 0,
+      waste: 0,
+    })),
     source_type: 'order',
     source_label: 'Commande',
     source_order_id: order.id,
@@ -238,6 +259,18 @@ function mergeApprovedOrdersIntoPlan(plan: any, approvedOrders: any[], date: str
     }
 
     for (const orderItem of order.items || []) {
+      if (orderItem.box_id) {
+        const existingBox = storePlan.box_productions.find((box: any) => box.box_id === orderItem.box_id);
+        if (existingBox) {
+          existingBox.quantity = Number(existingBox.quantity || 0) + orderItem.quantity;
+          existingBox.received = Number(existingBox.received || 0) + Number(orderItem.received || orderItem.quantity || 0);
+          existingBox.waste = Number(existingBox.waste || 0) + Number(orderItem.waste || 0);
+        } else {
+          storePlan.box_productions.push({ ...orderItem });
+        }
+        storePlan.total_quantity = Number(storePlan.total_quantity || 0) + orderItem.quantity * (orderItem.box_size || 0);
+        continue;
+      }
       const existingItem = storePlan.production_items.find(
         (item: any) => item.variety_id === orderItem.variety_id
       );
